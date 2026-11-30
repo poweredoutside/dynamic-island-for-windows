@@ -99,6 +99,7 @@ public partial class MainWindow
     {
         parent.Children.Add(FeatureText(label, 11, "ThemeMutedBrush"));
         var combo = new ComboBox { Style = (Style)FindResource("FeatureCombo"), ItemsSource = options.Select(o => L(o.Label)), SelectedIndex = Math.Max(0, Array.FindIndex(options, o => o.Key == current)), Margin = new Thickness(0, 0, 0, 14), Padding = new Thickness(6), FontSize = 12, MinHeight = 36 };
+        System.Windows.Automation.AutomationProperties.SetName(combo, L(label));
         combo.SelectionChanged += (_, _) => { if (combo.SelectedIndex < 0) return; changed(options[combo.SelectedIndex].Key); ApplyFeatureAppearance(); SaveSettings(); };
         parent.Children.Add(combo);
     }
@@ -655,42 +656,51 @@ public partial class MainWindow
     }
     private void BuildChatPage()
     {
-        var card = FeatureCard("Gemini Live", "Микрофон передаётся Google только после нажатия «Голос». Остановите сеанс той же кнопкой. Используется ваш ключ и тариф Gemini API.");
-        var key = new PasswordBox { Padding = new Thickness(10), Margin = new Thickness(0, 0, 0, 10) };
-        key.SetResourceReference(Control.BackgroundProperty, "ThemeInputBrush"); key.SetResourceReference(Control.ForegroundProperty, "ThemeTextBrush"); card.Children.Add(key);
-        card.Children.Add(FeatureText(string.IsNullOrWhiteSpace(GeminiKeyStore.Read()) ? "Ключ не задан. Введите API-ключ выше или используйте GEMINI_API_KEY." : "Ключ сохранён для текущего пользователя Windows.", 11, "ThemeMutedBrush"));
-        var keyButtons = new WrapPanel(); keyButtons.Children.Add(FeatureButton("Сохранить ключ", () => { GeminiKeyStore.Save(key.Password); ReloadAssistantKey(); key.Clear(); OpenFeaturePage("chat"); })); keyButtons.Children.Add(FeatureButton("Удалить ключ", () => { GeminiKeyStore.Save(""); ReloadAssistantKey(); OpenFeaturePage("chat"); })); card.Children.Add(keyButtons);
+        var card = FeatureCard("Gemini Live", "Микрофон передаётся Google во время сеанса Gemini Live.");
         var model = FeatureInput(card, "Модель Live API", _settings.GeminiModel);
         model.LostKeyboardFocus += (_, _) => { _settings.GeminiModel = model.Text.Trim(); SaveSettings(); };
+        FeatureChoice(card, "Язык ответов Gemini Live", [("auto", "Автоматически"), ("ru", "Русский")],
+            _settings.GeminiSpeechLanguage, language => _settings.GeminiSpeechLanguage = language);
+        _voiceAction = FeatureButton("Начать чат Gemini Live", async () =>
+        {
+            if (_voice != null) await StopGeminiLiveAsync();
+            else await StartGeminiLiveAsync(model.Text);
+        });
+        _voiceAction.SetResourceReference(Control.BackgroundProperty, "ThemeAccentBrush");
+        _voiceAction.SetResourceReference(Control.ForegroundProperty, "ThemeOnAccentBrush");
+        card.Children.Add(_voiceAction);
+        _voiceStatusText = FeatureText("", 12, "ThemeAccentBrush");
+        card.Children.Add(_voiceStatusText);
+
+        var key = new PasswordBox { Padding = new Thickness(10), Margin = new Thickness(0, 0, 0, 10) };
+        key.SetResourceReference(Control.BackgroundProperty, "ThemeInputBrush");
+        key.SetResourceReference(Control.ForegroundProperty, "ThemeTextBrush");
+        System.Windows.Automation.AutomationProperties.SetName(key, L("API-ключ Gemini"));
+        card.Children.Add(key);
+        var keyStatus = FeatureText(GeminiKeyStatus(), 11, "ThemeMutedBrush");
+        card.Children.Add(keyStatus);
+        var keyButtons = new WrapPanel();
+        keyButtons.Children.Add(FeatureButton("Сохранить ключ", () =>
+        {
+            if (string.IsNullOrWhiteSpace(key.Password)) return;
+            bool saved = ChangeGeminiKey(key.Password);
+            if (saved) key.Clear();
+            keyStatus.Text = L(saved ? GeminiKeyStatus() : "Не удалось изменить ключ Gemini.");
+        }));
+        keyButtons.Children.Add(FeatureButton("Удалить ключ", () =>
+        {
+            bool removed = ChangeGeminiKey("");
+            if (removed) key.Clear();
+            keyStatus.Text = L(removed ? GeminiKeyStatus() : "Не удалось изменить ключ Gemini.");
+        }));
+        card.Children.Add(keyButtons);
         BuildChatVoiceControls(card);
         FeatureSlider(card, "Громкость голоса", 0, 1, _settings.GeminiGain, v => { _settings.GeminiGain = v; if (_voice != null) _voice.Gain = (float)v; });
-        _voiceStatusText = FeatureText(_voice?.Connected == true ? "Микрофон включён" : "Микрофон выключен", 12, "ThemeAccentBrush"); card.Children.Add(_voiceStatusText);
-        card.Children.Add(FeatureButton(_voice == null ? "● Голос" : "■ Остановить голос", async () =>
-        {
-            if (_voice != null) { var previous = _voice; _voice = null; await previous.DisposeAsync(); OpenFeaturePage("chat"); return; }
-            _settings.GeminiModel = model.Text.Trim(); SaveSettings();
-            var selected = SelectedGeminiVoice();
-            var voice = new GeminiVoiceService { Gain = (float)_settings.GeminiGain }; _voice = voice;
-            voice.Status += message => Dispatcher.BeginInvoke(() => { if (ReferenceEquals(_voice, voice) && _voiceStatusText != null) _voiceStatusText.Text = L(message); });
-            voice.Transcript += text => Dispatcher.BeginInvoke(() => { if (!ReferenceEquals(_voice, voice) || _voiceTranscript == null) return; _voiceTranscript.Text = (_voiceTranscript.Text + "\n" + text).Trim(); if (_voiceTranscript.Text.Length > 8000) _voiceTranscript.Text = _voiceTranscript.Text[^8000..]; });
-            OpenFeaturePage("chat");
-            try { await voice.StartAsync(GeminiKeyStore.Read(), _settings.GeminiModel, selected.Voice, selected.Style); }
-            catch (Exception ex)
-            {
-                AppLog.Error("Start Gemini voice", ex);
-                bool current = ReferenceEquals(_voice, voice);
-                if (current) _voice = null;
-                await voice.DisposeAsync();
-                if (current && !_windowClosed && _voice == null && CurrentDashboardTab() == "chat")
-                {
-                    OpenFeaturePage("chat");
-                    _voiceStatusText!.Text = L("Не удалось начать разговор. Проверьте ключ, модель, голос, сеть и разрешение микрофона.");
-                }
-            }
-        }));
         var message = FeatureInput(card, "Сообщение во время голосового сеанса", "");
         card.Children.Add(FeatureButton("Отправить в сеанс", async () => { if (_voice?.Connected == true && !string.IsNullOrWhiteSpace(message.Text)) { try { await _voice.SendTextAsync(message.Text); message.Clear(); } catch (Exception ex) { AppLog.Error("Send Gemini text", ex); } } }));
-        _voiceTranscript = FeatureText("", 12, "ThemeSecondaryBrush"); card.Children.Add(_voiceTranscript);
+        _voiceTranscript = FeatureText(_voiceTranscriptText, 12, "ThemeSecondaryBrush");
+        card.Children.Add(_voiceTranscript);
+        RefreshGeminiLiveButtons();
     }
 
     private List<(string Name, string Status, string? Fix)> DiagnosticRows() =>
@@ -826,6 +836,11 @@ public partial class MainWindow
     private void BuildWhatsNewSection()
     {
         var card = FeatureCard("Что нового", parent: SettingsFeatureContent);
+        AddChanges("В версии 1.1.32",
+            "Обновлена ссылка на канал проекта в Telegram.",
+            "Ключ Gemini сохраняется в Диспетчере учётных данных Windows до удаления.",
+            "Gemini Live запускается из чата и настроек ИИ-агентов. Для ответов можно выбрать русский язык.",
+            "Исправлены поиск города и обновление погоды.");
         AddChanges("В версии 1.1.31",
             "Умный ассистент Gemini скрывает капсулу, если она перекрывает важные элементы активного окна.",
             "Ассистент включается в настройках поведения и использует ваш API-ключ Gemini.",
@@ -880,7 +895,7 @@ public partial class MainWindow
             "В разделе «Система» видны подключённые устройства и доступные данные об их заряде.",
             "Для блокировки, сна, перезагрузки и выключения добавлены цветные иконки.",
             "Падение снега включается в настройках оформления.");
-        card.Children.Add(FeatureButton("Канал проекта", () => OpenWeb(new Uri("https://t.me/outsidecompany"))));
+        card.Children.Add(FeatureButton("Канал проекта", () => OpenWeb(new Uri(ProjectChannelUrl))));
 
         void AddChanges(string label, params string[] changes)
         {

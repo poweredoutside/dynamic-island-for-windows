@@ -52,6 +52,7 @@ internal static class Program
         if (args.Contains("--audio-mute-recovery")) return CheckAudioMuteRecovery();
         if (args.Contains("--brightness-hud")) return CheckBrightnessHud();
         if (args.Contains("--gemini-assistant")) return GeminiAssistantChecks.RunAsync().GetAwaiter().GetResult();
+        if (args.Contains("--weather-gemini-settings")) return WeatherGeminiChecks.RunAsync().GetAwaiter().GetResult();
         if (args.Contains("--reminder-audio")) return CheckReminderAudio();
         if (args.Contains("--app-mixer")) return CheckAppMixer();
         if (args.Contains("--media-sessions")) return CheckMediaSessions(args);
@@ -74,13 +75,22 @@ internal static class Program
         Check(GeminiVoiceService.BuiltInVoices.Count == 30 && GeminiVoiceService.BuiltInVoices.Contains("Zephyr")
             && GeminiVoiceService.IsVoiceName("Future-Voice_1") && !GeminiVoiceService.IsVoiceName("wrong voice name"),
             "The Live voice catalogue includes 30 built-ins and accepts additional API names");
-        using (var setup = JsonSerializer.SerializeToDocument(GeminiVoiceService.CreateSetup("test-model", "Future-Voice_1", "Спокойно и медленно")))
+        using (var setup = JsonSerializer.SerializeToDocument(GeminiVoiceService.CreateSetup("test-model", "Future-Voice_1", "Спокойно и медленно", "ru")))
         {
             var value = setup.RootElement.GetProperty("setup");
-            Check(value.GetProperty("generationConfig").GetProperty("speechConfig").GetProperty("voiceConfig")
+            var speechConfig = value.GetProperty("generationConfig").GetProperty("speechConfig");
+            string instruction = value.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString()!;
+            Check(speechConfig.GetProperty("voiceConfig")
                 .GetProperty("prebuiltVoiceConfig").GetProperty("voiceName").GetString() == "Future-Voice_1"
-                && value.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString()!.Contains("Спокойно и медленно"),
-                "A custom voice name and speaking style are sent in the Live session setup");
+                && instruction.Contains("Спокойно и медленно"), "A custom voice name and speaking style are sent in the Live session setup");
+            Check(instruction.Contains("только на русском языке") && !instruction.Contains("на языке пользователя")
+                && !speechConfig.TryGetProperty("languageCode", out _), "The native audio model receives the Russian setting as a system instruction");
+        }
+        using (var setup = JsonSerializer.SerializeToDocument(GeminiVoiceService.CreateSetup("test-model", "Kore", "", "auto")))
+        {
+            string instruction = setup.RootElement.GetProperty("setup").GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString()!;
+            Check(instruction.Contains("на языке пользователя") && !instruction.Contains("только на русском языке"),
+                "Automatic language selection follows the user’s language");
         }
         if (args.Contains("--discord-call"))
         {
@@ -420,7 +430,8 @@ internal static class Program
         Check(legacyRepository != null && !JsonSerializer.Serialize(legacyRepository).Contains("UpdateRepository")
             && GitHubUpdateService.ReleasesPage.ToString() == "https://github.com/poweredoutside/dynamic-island-for-windows/releases",
             "Legacy update settings cannot override the official repository");
-        Check(migrated.AutoCheckUpdates && migrated.Language == "system", "System language and automatic update checks default on for missing settings");
+        Check(migrated.AutoCheckUpdates && migrated.Language == "system" && migrated.GeminiSpeechLanguage == "auto",
+            "System UI language, automatic update checks and automatic Live language default on for missing settings");
         Check(JsonSerializer.Deserialize<MainWindow.AppSettings>("{\"Language\":\"Deutsch\",\"AutoCheckUpdates\":false}") is { Language: "Deutsch", AutoCheckUpdates: false }, "Manual language and update preferences survive migration");
         Check(MainWindow.LanguageForCulture("ru-RU") == "Русский" && MainWindow.LanguageForCulture("es-MX") == "Español"
             && MainWindow.LanguageForCulture("ja-JP") == "English", "Windows UI locales match the supported base language or fall back to English");

@@ -104,6 +104,9 @@ public partial class MainWindow : Window
 
     // Состояние погоды (по умолчанию город не задан)
     private bool _hasWeatherData;
+    private CancellationTokenSource? _weatherRequest;
+    private string? _weatherDataCity;
+    private string? _weatherStatus;
     private string _resolvedCityName = "";
     private double _lastTempC, _lastFeelsLikeC, _lastTempMaxC, _lastTempMinC;
     private int _lastHumidity, _lastWindDeg, _lastPrecipProb, _lastWeatherCode;
@@ -425,6 +428,7 @@ public partial class MainWindow : Window
     private void Window_Closed(object? sender, EventArgs e)
     {
         _windowClosed = true;
+        _weatherRequest?.Cancel();
         _notificationActivationClick?.Cancel();
         _ = _notificationDesktopHost.CloseAsync();
         DetachMediaManager();
@@ -816,13 +820,26 @@ public partial class MainWindow : Window
 
     private async Task FetchWeatherForCityAsync(string cityQuery, bool showToastOnSuccess)
     {
+        if (_windowClosed) return;
+        cityQuery = cityQuery?.Trim() ?? "";
+        if (!showToastOnSuccess && cityQuery.Length > 0 && _weatherRequest != null) return;
+        _weatherRequest?.Cancel();
+        if (!string.Equals(_weatherDataCity, cityQuery, StringComparison.OrdinalIgnoreCase))
+            _hasWeatherData = false;
+
         if (string.IsNullOrWhiteSpace(cityQuery))
         {
+            _weatherRequest = null;
+            _weatherStatus = null;
             _hasWeatherData = false;
             RenderWeatherUi();
             return;
         }
 
+        using var request = new CancellationTokenSource();
+        _weatherRequest = request;
+        _weatherStatus = "Загружаю погоду…";
+        RenderWeatherUi();
         try
         {
             string langCode = InterfaceLanguage switch
@@ -834,24 +851,17 @@ public partial class MainWindow : Window
                 _            => "en"
             };
 
-            string geoUrl = $"https://geocoding-api.open-meteo.com/v1/search?name={Uri.EscapeDataString(cityQuery.Trim())}&count=1&language={langCode}&format=json";
-            string geoJson = await _http.GetStringAsync(geoUrl);
-
-            using var geoDoc = JsonDocument.Parse(geoJson);
-            if (!geoDoc.RootElement.TryGetProperty("results", out JsonElement results) || results.GetArrayLength() == 0)
+            var place = await WeatherGeocoding.FindAsync(_http, cityQuery, langCode, request.Token);
+            if (request.IsCancellationRequested || _windowClosed) return;
+            if (place == null)
             {
-                if (showToastOnSuccess)
-                    ShowSideBubble(Tr("City not found", "Город не найден", "Місто не знайдено", "Stadt nicht gefunden", "Ciudad no encontrada"), ToastCategory.Info, bypassDnd: true);
+                _weatherStatus = "Город не найден";
+                RenderWeatherUi();
                 return;
             }
 
-            JsonElement first = results[0];
-            _resolvedCityName = first.TryGetProperty("name", out var nProp) ? nProp.GetString() ?? cityQuery : cityQuery;
-            double lat = first.GetProperty("latitude").GetDouble();
-            double lon = first.GetProperty("longitude").GetDouble();
-
-            string latStr = lat.ToString(CultureInfo.InvariantCulture);
-            string lonStr = lon.ToString(CultureInfo.InvariantCulture);
+            string latStr = place.Latitude.ToString(CultureInfo.InvariantCulture);
+            string lonStr = place.Longitude.ToString(CultureInfo.InvariantCulture);
 
             string weatherUrl =
                 $"https://api.open-meteo.com/v1/forecast?latitude={latStr}&longitude={lonStr}" +
@@ -859,7 +869,8 @@ public partial class MainWindow : Window
                 "&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_sum,precipitation_probability_max" +
                 "&hourly=temperature_2m,weather_code&wind_speed_unit=ms&timezone=auto&forecast_days=2";
 
-            string weatherJson = await _http.GetStringAsync(weatherUrl);
+            string weatherJson = await _http.GetStringAsync(weatherUrl, request.Token);
+            if (request.IsCancellationRequested || _windowClosed) return;
             using var wDoc = JsonDocument.Parse(weatherJson);
             JsonElement root = wDoc.RootElement;
             JsonElement cur = root.GetProperty("current");
@@ -901,7 +912,9 @@ public partial class MainWindow : Window
                 hourly.TryGetProperty("time", out var times) &&
                 hourly.TryGetProperty("temperature_2m", out var temps))
             {
-                int currentHour = DateTime.Now.Hour;
+                string currentTime = cur.GetProperty("time").GetString() ?? "";
+                int currentHour = DateTime.TryParseExact(currentTime, "yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var localTime) ? localTime.Hour : DateTime.Now.Hour;
                 int startIndex = Math.Clamp(currentHour + 1, 0, Math.Max(0, times.GetArrayLength() - 4));
                 for (int i = 0; i < 4 && (startIndex + i) < times.GetArrayLength(); i++)
                 {
@@ -911,27 +924,45 @@ public partial class MainWindow : Window
                 }
             }
 
+            _resolvedCityName = place.Name;
+            _weatherDataCity = cityQuery;
             _hasWeatherData = true;
+            _weatherStatus = null;
             _lastWeatherUpdatedClock = DateTime.Now.ToString("HH:mm");
             RenderWeatherUi();
 
             if (showToastOnSuccess)
                 ShowSideBubble($"{_resolvedCityName}: {FormatTempShort(_lastTempC)}", ToastCategory.Info, bypassDnd: true);
         }
-        catch { }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException
+            or InvalidOperationException or FormatException or KeyNotFoundException)
+        {
+            if (request.IsCancellationRequested || _windowClosed) return;
+            _weatherStatus = "Не удалось загрузить погоду. Повторите попытку.";
+            AppLog.Error("Load weather forecast", ex);
+            RenderWeatherUi();
+        }
+        finally
+        {
+            if (ReferenceEquals(_weatherRequest, request)) _weatherRequest = null;
+        }
     }
 
     private void RenderWeatherUi()
     {
         RefreshWidget("weather");
+        WeatherSettingsStatus.Text = _weatherStatus is { } status ? L(status) : "";
+        WeatherSettingsStatus.Visibility = _weatherStatus != null ? Visibility.Visible : Visibility.Collapsed;
         if (!_hasWeatherData || string.IsNullOrWhiteSpace(_settings.WeatherCity))
         {
+            bool hasCity = !string.IsNullOrWhiteSpace(_settings.WeatherCity);
             CompactTempText.Text         = "--°";
-            HomeWeatherLocationText.Text = Tr("Weather · No city set", "Погода · Город не указан", "Погода · Місто не вказано", "Wetter · Keine Stadt", "Clima · Sin ciudad");
-            HomeWeatherDetailsText.Text  = Tr("Click here to enter your city", "Нажмите сюда, чтобы указать свой город", "Натисніть, щоб вказати місто", "Klicken um Stadt einzugeben", "Haz clic para elegir ciudad");
+            HomeWeatherLocationText.Text = hasCity ? _settings.WeatherCity : Tr("Weather · No city set", "Погода · Город не указан", "Погода · Місто не вказано", "Wetter · Keine Stadt", "Clima · Sin ciudad");
+            HomeWeatherDetailsText.Text  = _weatherStatus != null ? L(_weatherStatus) : Tr("Click here to enter your city", "Нажмите сюда, чтобы указать свой город", "Натисніть, щоб вказати місто", "Klicken um Stadt einzugeben", "Haz clic para elegir ciudad");
 
-            DashUpdatedTimeText.Text = Tr("Enter city and press Enter", "Введите город и нажмите Enter", "Введіть місто і натисніть Enter", "Stadt eingeben + Enter", "Escribe ciudad y pulsa Enter");
-            Tile1CityCap.Text        = Tr("NO CITY", "ГОРОД НЕ УКАЗАН", "МІСТО НЕ ВКАЗАНО", "KEINE STADT", "SIN CIUDAD");
+            DashUpdatedTimeText.Text = _weatherStatus != null ? L(_weatherStatus) : Tr("Enter city and press Enter", "Введите город и нажмите Enter", "Введіть місто і натисніть Enter", "Stadt eingeben + Enter", "Escribe ciudad y pulsa Enter");
+            Tile1CityCap.Text        = hasCity ? _settings.WeatherCity.ToUpperInvariant() : Tr("NO CITY", "ГОРОД НЕ УКАЗАН", "МІСТО НЕ ВКАЗАНО", "KEINE STADT", "SIN CIUDAD");
             Tile1TempBig.Text        = "--°";
             Tile1Condition.Text      = "—";
             Tile1FeelsMinMax.Text    = "—";
@@ -948,6 +979,8 @@ public partial class MainWindow : Window
             Tile6UvState.Text        = "—";
             Tile7PrecipVal.Text      = "--";
             Tile7PrecipProb.Text     = "—";
+            HrTime0.Text = HrTime1.Text = HrTime2.Text = HrTime3.Text = "--";
+            HrTemp0.Text = HrTemp1.Text = HrTemp2.Text = HrTemp3.Text = "--°";
             return;
         }
 
@@ -967,7 +1000,8 @@ public partial class MainWindow : Window
             $"{Tr("Wind", "Ветер", "Вітер", "Wind", "Viento")} {_lastWindSpeedMs:F1} {speedUnit} ({windDir}) · " +
             $"{Tr("Hum", "Влажн.", "Волог.", "Feuchte", "Hum.")} {_lastHumidity}% · {mmHg} {mmHgUnit}";
 
-        DashUpdatedTimeText.Text = $"{Tr("Updated at", "Обновлено в", "Оновлено о", "Aktualisiert um", "Actualizado a las")} {_lastWeatherUpdatedClock}";
+        DashUpdatedTimeText.Text = _weatherStatus != null ? L(_weatherStatus)
+            : $"{Tr("Updated at", "Обновлено в", "Оновлено о", "Aktualisiert um", "Actualizado a las")} {_lastWeatherUpdatedClock}";
 
         Tile1CityCap.Text     = _resolvedCityName.ToUpperInvariant();
         Tile1TempBig.Text     = tempShort;
@@ -1069,14 +1103,13 @@ public partial class MainWindow : Window
             DashCityTextBox.Text = WeatherCityInput.Text;
     }
 
-    private void BtnClearWeatherCity_Click(object sender, RoutedEventArgs e)
+    private async void BtnClearWeatherCity_Click(object sender, RoutedEventArgs e)
     {
         WeatherCityInput.Text = "";
         DashCityTextBox.Text  = "";
         _settings.WeatherCity = "";
-        _hasWeatherData       = false;
-        RenderWeatherUi();
         SaveSettings();
+        await FetchWeatherForCityAsync("", true);
     }
 
     private async void DashCityTextBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
@@ -1124,8 +1157,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void BtnRefreshWeather_Click(object sender, RoutedEventArgs e) =>
-        await FetchWeatherForCityAsync(_settings.WeatherCity, true);
+    private void BtnRefreshWeather_Click(object sender, RoutedEventArgs e) => BtnSearchWeatherCity_Click(sender, e);
 
     private void TglFahrenheit_Click(object sender, RoutedEventArgs e)
     {
@@ -2753,8 +2785,9 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OpenTelegram_Click(object sender, RoutedEventArgs e) =>
-        Process.Start(new ProcessStartInfo("https://t.me/outsidecompany") { UseShellExecute = true });
+    public const string ProjectChannelUrl = "https://t.me/ocdynamicisland";
+
+    private void OpenTelegram_Click(object sender, RoutedEventArgs e) => OpenWeb(new Uri(ProjectChannelUrl));
 
     private void CenterIsland_Click(object sender, RoutedEventArgs e)
     {
@@ -2808,7 +2841,6 @@ public partial class MainWindow : Window
             _settings.LiquidGlass            = TglLiquidGlass.IsChecked ?? true;
             _settings.IslandScalePercent     = ScaleSlider.Value;
             _settings.UseFahrenheit          = TglFahrenheit.IsChecked ?? false;
-            _settings.WeatherCity            = WeatherCityInput.Text.Trim();
 
             _settings.ShowHomeQuickActions   = ChkHomeQuickActions.IsChecked ?? true;
             _settings.ShowHomeMusic          = ChkHomeMusic.IsChecked ?? true;

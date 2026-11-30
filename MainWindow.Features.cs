@@ -53,6 +53,7 @@ public partial class MainWindow
         public int LyricsLineCount { get; set; } = 1;
         public string GeminiModel { get; set; } = "gemini-3.8-live";
         public string GeminiVoice { get; set; } = GeminiVoiceService.DefaultVoice;
+        public string GeminiSpeechLanguage { get; set; } = "auto";
         public Guid? GeminiVoicePresetId { get; set; }
         public List<GeminiVoicePreset> GeminiVoicePresets { get; set; } = [];
         public bool AutoCheckUpdates { get; set; } = true;
@@ -170,7 +171,7 @@ public partial class MainWindow
         StopGameMetrics();
         _updateCancellation?.Cancel();
         CancelLyricsSearch();
-        if (_voice != null) _ = _voice.DisposeAsync();
+        _ = StopGeminiLiveAsync();
     }
 
     private void QueueSettingsSave()

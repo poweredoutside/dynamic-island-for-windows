@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -13,6 +14,7 @@ internal static class Program
     private static int Main(string[] args)
     {
         if (args.Contains("--installed-icons")) return CheckInstalledIcons();
+        if (args.Contains("--weather-live")) return CheckWeatherLive();
         if (args.Contains("--probe-screen-recording")) return ProbeScreenRecordingAsync(args[1]).GetAwaiter().GetResult();
         if (args.Contains("--probe-video-overlay")) return ProbeVideoOverlay(args[1]);
         // Construct and render offscreen: never start the product integrations,
@@ -543,7 +545,7 @@ internal static class Program
         var versionNotes = ((StackPanel)updateCards[1].Child).Children.OfType<TextBlock>()
             .Where(label => label.FontWeight == FontWeights.SemiBold && label.FontSize == 13)
             .Select(label => label.Text).ToArray();
-        Check(versionNotes.SequenceEqual(new[] { "1.1.31", "1.1.30", "1.1.29", "1.1.28", "1.1.27", "1.1.26", "1.1.25" }.Select(version => Translate("В версии " + version))),
+        Check(versionNotes.SequenceEqual(new[] { "1.1.32", "1.1.31", "1.1.30", "1.1.29", "1.1.28", "1.1.27", "1.1.26", "1.1.25" }.Select(version => Translate("В версии " + version))),
             "What's new lists the current and previous releases in order");
         Element<Button>("NavAppearanceBtn").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Call("RefreshUpdatesPage");
@@ -1033,7 +1035,13 @@ internal static class Program
             "No media collapses both volume controls, the timeline and transport controls in Music");
         SelectDashboardTab("chat");
         var chat = (StackPanel)((Border)dashboardContent.Children[0]).Child;
-        var voices = chat.Children.OfType<ComboBox>().Single();
+        Check(Equals(Element<Button>("BtnAiGeminiLive").Content, Translate("Начать чат Gemini Live"))
+            && Equals(Field<Button>("_voiceAction").Content, Translate("Начать чат Gemini Live")),
+            "Gemini Live has a visible entry point in both settings and chat");
+        var languages = chat.Children.OfType<ComboBox>().Single(combo => AutomationProperties.GetName(combo) == Translate("Язык ответов Gemini Live"));
+        Check(Equals(languages.SelectedItem, Translate("Автоматически")), "Gemini Live defaults to automatic language selection");
+        languages.SelectedItem = Translate("Русский");
+        var voices = chat.Children.OfType<ComboBox>().Single(combo => combo.SelectedItem is ComboBoxItem);
         Check(voices.Items.Count == 30 && ((ComboBoxItem)voices.SelectedItem).Tag is "Kore", "Chat lists 30 built-in voices and remembers the default");
         var addVoice = chat.Children.OfType<Expander>().Single();
         addVoice.IsExpanded = true;
@@ -1045,6 +1053,7 @@ internal static class Program
         voiceInputs[2].Text = "Speak steadily";
         voiceForm.Children.OfType<Button>().Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var storedPreferences = System.Text.Json.JsonSerializer.Deserialize<MainWindow.AppSettings>(System.Text.Json.JsonSerializer.Serialize(settings))!;
+        Check(storedPreferences.GeminiSpeechLanguage == "ru", "Chat persists the selected Russian response language");
         Check(voices.Items.Count == 31 && ((ComboBoxItem)voices.SelectedItem).Content is "Narrator · Achernar"
             && storedPreferences.GeminiVoicePresets.Single() is { Voice: "Achernar", Style: "Speak steadily" } preset
             && storedPreferences.GeminiVoicePresetId == preset.Id,
@@ -1054,6 +1063,11 @@ internal static class Program
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Check(voices.Items.Count == 30 && settings.GeminiVoicePresetId == null && ((ComboBoxItem)voices.SelectedItem).Tag is "Kore",
             "Removing a custom voice restores the previous built-in voice");
+        SelectDashboardTab("home");
+        SelectDashboardTab("chat");
+        chat = (StackPanel)((Border)dashboardContent.Children[0]).Child;
+        languages = chat.Children.OfType<ComboBox>().Single(combo => AutomationProperties.GetName(combo) == Translate("Язык ответов Gemini Live"));
+        Check(Equals(languages.SelectedItem, Translate("Русский")), "Reopening chat restores the Russian response language");
         Call("NavAi_Click", Element<Button>("NavAiBtn"), new RoutedEventArgs(Button.ClickEvent));
         Snapshot("1.1.23-ai-agents", "SettingsView", "PageAi");
         SelectDashboardTab("home");
@@ -1175,6 +1189,35 @@ internal static class Program
         // Not closing the unloaded product window avoids invoking real shutdown integrations.
         app.Shutdown();
         return 0;
+    }
+
+    private static int CheckWeatherLive()
+    {
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        var window = new MainWindow();
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var settings = (MainWindow.AppSettings)typeof(MainWindow).GetField("_settings", flags)!.GetValue(window)!;
+        settings.WeatherCity = "Великий Новгород";
+        settings.Language = "English";
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(40) };
+        timer.Tick += (_, _) => app.Shutdown(1);
+        timer.Start();
+        window.Dispatcher.BeginInvoke(new Action(async () =>
+        {
+            try
+            {
+                await (Task)typeof(MainWindow).GetMethod("FetchWeatherForCityAsync", flags)!
+                    .Invoke(window, [settings.WeatherCity, false])!;
+                var title = ((TextBlock)window.FindName("Tile1CityCap")).Text;
+                var temperature = ((TextBlock)window.FindName("Tile1TempBig")).Text;
+                var status = ((TextBlock)window.FindName("DashUpdatedTimeText")).Text;
+                Console.WriteLine($"{title} {temperature} · {status}");
+                app.Shutdown(title == "ВЕЛИКИЙ НОВГОРОД" && temperature != "--°" && status.StartsWith("Updated at") ? 0 : 1);
+            }
+            catch (Exception ex) { Console.Error.WriteLine(ex); app.Shutdown(1); }
+            finally { timer.Stop(); }
+        }));
+        return app.Run();
     }
 
     private static async Task<int> ProbeScreenRecordingAsync(string reportPath)

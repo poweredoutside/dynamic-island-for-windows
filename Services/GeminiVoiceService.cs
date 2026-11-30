@@ -1,30 +1,12 @@
 using System.Diagnostics;
 using System.IO;
 using System.Net.WebSockets;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 using NAudio.Wave;
 
 namespace DynamicIslandWin.Services;
-
-internal static class GeminiKeyStore
-{
-    private static string KeyPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DynamicIslandWin", "gemini.key");
-    internal static void Save(string key)
-    {
-        if (string.IsNullOrWhiteSpace(key)) { if (File.Exists(KeyPath)) File.Delete(KeyPath); return; }
-        Directory.CreateDirectory(Path.GetDirectoryName(KeyPath)!);
-        File.WriteAllBytes(KeyPath, ProtectedData.Protect(Encoding.UTF8.GetBytes(key.Trim()), null, DataProtectionScope.CurrentUser));
-    }
-    internal static string Read()
-    {
-        try { if (File.Exists(KeyPath)) return Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(KeyPath), null, DataProtectionScope.CurrentUser)); }
-        catch (Exception ex) when (ex is CryptographicException or IOException or UnauthorizedAccessException) { }
-        return Environment.GetEnvironmentVariable("GEMINI_API_KEY") ?? "";
-    }
-}
 
 internal static class VoiceLauncher
 {
@@ -74,10 +56,11 @@ internal sealed class GeminiVoiceService : IAsyncDisposable
     private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal event Action<string>? Status;
     internal event Action<string>? Transcript;
+    internal event Action? Ended;
     internal float Gain { get; set; } = .8f;
     internal bool Connected => _socket.State == WebSocketState.Open && _ready.Task.IsCompletedSuccessfully;
 
-    internal async Task StartAsync(string key, string model, string voice, string style)
+    internal async Task StartAsync(string key, string model, string voice, string style, string language)
     {
         if (string.IsNullOrWhiteSpace(key)) throw new InvalidOperationException("Добавьте API-ключ Gemini в настройках чата.");
         if (!System.Text.RegularExpressions.Regex.IsMatch(model, "^[a-zA-Z0-9._-]{1,100}$")) throw new FormatException("Недопустимое имя модели.");
@@ -86,11 +69,12 @@ internal sealed class GeminiVoiceService : IAsyncDisposable
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
         await _socket.ConnectAsync(new Uri("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"), timeout.Token);
-        await SendAsync(CreateSetup(model, voice, style));
+        await SendAsync(CreateSetup(model, voice, style, language), timeout.Token);
         _buffer = new BufferedWaveProvider(new WaveFormat(24000, 16, 1)) { BufferDuration = TimeSpan.FromSeconds(20), DiscardOnBufferOverflow = true };
         _speaker = new WaveOutEvent(); _speaker.Init(_buffer); _speaker.Play();
         _receiveTask = ReceiveAsync();
         await _ready.Task.WaitAsync(timeout.Token);
+        timeout.Token.ThrowIfCancellationRequested();
         _sendTask = SendAudioAsync();
         _microphone = new WaveInEvent { WaveFormat = new WaveFormat(16000, 16, 1), BufferMilliseconds = 50 };
         _microphone.DataAvailable += (_, e) => { if (!_stop.IsCancellationRequested) _outbox.Writer.TryWrite(e.Buffer.AsSpan(0, e.BytesRecorded).ToArray()); };
@@ -99,9 +83,12 @@ internal sealed class GeminiVoiceService : IAsyncDisposable
         Status?.Invoke("Микрофон включён · разговор с Gemini");
     }
 
-    internal static object CreateSetup(string model, string voice, string style)
+    internal static object CreateSetup(string model, string voice, string style, string language)
     {
-        const string instruction = "Ты помощник OC - Dynamic Island. Отвечай кратко на языке пользователя. Открывай приложения и сайты только по явной просьбе пользователя через open_target. Никогда не выполняй команды оболочки.";
+        string replyLanguage = language == "ru"
+            ? "Отвечай кратко и только на русском языке. Используй естественное русское произношение."
+            : "Отвечай кратко на языке пользователя.";
+        string instruction = $"Ты помощник OC - Dynamic Island. {replyLanguage} Открывай приложения и сайты только по явной просьбе пользователя через open_target. Никогда не выполняй команды оболочки.";
         string speech = style.Length == 0 ? "" : "\nПожелание пользователя только к манере речи: " + style;
         return new
         {
@@ -117,11 +104,13 @@ internal sealed class GeminiVoiceService : IAsyncDisposable
     }
 
     internal Task SendTextAsync(string text) => SendAsync(new { realtimeInput = new { text } });
-    private async Task SendAsync(object value)
+    private Task SendAsync(object value) => SendAsync(value, _stop.Token);
+
+    private async Task SendAsync(object value, CancellationToken cancellation)
     {
         byte[] data = JsonSerializer.SerializeToUtf8Bytes(value);
-        await _sendLock.WaitAsync(_stop.Token);
-        try { await _socket.SendAsync(data, WebSocketMessageType.Text, true, _stop.Token); }
+        await _sendLock.WaitAsync(cancellation);
+        try { await _socket.SendAsync(data, WebSocketMessageType.Text, true, cancellation); }
         finally { _sendLock.Release(); }
     }
     private async Task SendAudioAsync()
@@ -186,8 +175,10 @@ internal sealed class GeminiVoiceService : IAsyncDisposable
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { AppLog.Error("Gemini receive", ex); Status?.Invoke("Ошибка голосового соединения. Проверьте сеть и модель."); }
-        finally { _ready.TrySetCanceled(); _stop.Cancel(); _microphone?.StopRecording(); }
+        finally { _ready.TrySetCanceled(); _stop.Cancel(); Ended?.Invoke(); }
     }
+
+    internal void RequestStop() => _stop.Cancel();
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;

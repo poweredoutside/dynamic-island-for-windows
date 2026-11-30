@@ -168,6 +168,9 @@ FPS измеряется по событиям отправки кадров а�
 Удалить ключ¦Delete key¦Видалити ключ¦Schlüssel löschen¦Eliminar clave
 Модель Live API¦Live API model¦Модель Live API¦Live-API-Modell¦Modelo Live API
 Голос¦Voice¦Голос¦Stimme¦Voz
+Язык ответов Gemini Live¦Gemini Live response language¦Мова відповідей Gemini Live¦Antwortsprache für Gemini Live¦Idioma de respuesta de Gemini Live
+Автоматически¦Automatic¦Автоматично¦Automatisch¦Automático
+Русский¦Russian¦Російська¦Russisch¦Ruso
 Добавить голос¦Add a voice¦Додати голос¦Stimme hinzufügen¦Añadir una voz
 Сохранить голос¦Save voice¦Зберегти голос¦Stimme speichern¦Guardar voz
 Удалить свой голос¦Delete custom voice¦Видалити свій голос¦Eigene Stimme löschen¦Eliminar voz personalizada
@@ -485,6 +488,11 @@ Discord остался на прежнем выходе. Выберите «По
 Средняя загрузка CPU · {0:N2}%¦Average CPU usage · {0:N2}%¦Середнє завантаження ЦП · {0:N2}%¦Mittlere CPU-Last · {0:N2}%¦Uso medio de CPU · {0:N2}%
 ОЗУ · {0:N1} МБ в рабочем наборе · {1:N1} МБ частной памяти¦Memory · {0:N1} MB working set · {1:N1} MB private memory¦ОЗП · {0:N1} МБ у робочому наборі · {1:N1} МБ приватної пам’яті¦RAM · {0:N1} MB Arbeitsmenge · {1:N1} MB privater Speicher¦Memoria · {0:N1} MB de conjunto de trabajo · {1:N1} MB de memoria privada
 Изменение рабочего набора с прошлого замера · {0:+0.0;-0.0;0.0} МБ¦Working set change since the previous sample · {0:+0.0;-0.0;0.0} MB¦Зміна робочого набору з попереднього виміру · {0:+0.0;-0.0;0.0} МБ¦Arbeitsmenge seit der letzten Messung · {0:+0.0;-0.0;0.0} MB¦Cambio del conjunto de trabajo desde la muestra anterior · {0:+0.0;-0.0;0.0} MB
+В версии 1.1.32¦In version 1.1.32¦У версії 1.1.32¦In Version 1.1.32¦En la versión 1.1.32
+Обновлена ссылка на канал проекта в Telegram.¦Updated the link to the project’s Telegram channel.¦Оновлено посилання на канал проєкту в Telegram.¦Der Link zum Telegram-Kanal des Projekts wurde aktualisiert.¦Se actualizó el enlace al canal de Telegram del proyecto.
+Ключ Gemini сохраняется в Диспетчере учётных данных Windows до удаления.¦The Gemini key stays in Windows Credential Manager until you delete it.¦Ключ Gemini зберігається в Диспетчері облікових даних Windows до видалення.¦Der Gemini-Schlüssel bleibt bis zum Löschen in der Windows-Anmeldeinformationsverwaltung gespeichert.¦La clave de Gemini se guarda en el Administrador de credenciales de Windows hasta que la elimines.
+Gemini Live запускается из чата и настроек ИИ-агентов. Для ответов можно выбрать русский язык.¦Start Gemini Live from Chat or AI agent settings. You can choose Russian for responses.¦Gemini Live запускається з чату й налаштувань ШІ-агентів. Для відповідей можна вибрати російську мову.¦Gemini Live lässt sich im Chat und in den KI-Agenteneinstellungen starten. Für Antworten kann Russisch ausgewählt werden.¦Inicia Gemini Live desde el chat o los ajustes de agentes de IA. Puedes elegir el ruso para las respuestas.
+Исправлены поиск города и обновление погоды.¦Fixed city search and weather refresh.¦Виправлено пошук міста й оновлення погоди.¦Städtesuche und Wetteraktualisierung wurden korrigiert.¦Se corrigieron la búsqueda de ciudades y la actualización del tiempo.
 В версии 1.1.31¦In version 1.1.31¦У версії 1.1.31¦In Version 1.1.31¦En la versión 1.1.31
 Умный ассистент Gemini скрывает капсулу, если она перекрывает важные элементы активного окна.¦The Gemini assistant hides the capsule if it covers important parts of the active window.¦Розумний асистент Gemini приховує капсулу, якщо вона перекриває важливі елементи активного вікна.¦Der Gemini-Assistent blendet die Kapsel aus, wenn sie wichtige Elemente des aktiven Fensters verdeckt.¦El asistente Gemini oculta la cápsula si tapa elementos importantes de la ventana activa.
 Ассистент включается в настройках поведения и использует ваш API-ключ Gemini.¦Enable the assistant in Behavior settings with your Gemini API key.¦Асистент вмикається в налаштуваннях поведінки й використовує ваш ключ API Gemini.¦Aktivieren Sie den Assistenten mit Ihrem Gemini-API-Schlüssel in den Verhaltenseinstellungen.¦Activa el asistente en los ajustes de comportamiento con tu clave de API de Gemini.
@@ -542,6 +550,17 @@ Discord остался на прежнем выходе. Выберите «По
 Ключ не задан. Можно использовать GEMINI_API_KEY.¦No key set. You can use GEMINI_API_KEY.¦Ключ не задано. Можна використати GEMINI_API_KEY.¦Kein Schlüssel gesetzt. GEMINI_API_KEY kann verwendet werden.¦No hay clave. Puedes usar GEMINI_API_KEY.
 Ключ Gemini доступен.¦Gemini key available.¦Ключ Gemini доступний.¦Gemini-Schlüssel verfügbar.¦Clave de Gemini disponible.
 Не удалось изменить ключ Gemini.¦Could not change the Gemini key.¦Не вдалося змінити ключ Gemini.¦Gemini-Schlüssel konnte nicht geändert werden.¦No se pudo cambiar la clave de Gemini.
+Ключ сохранён в Диспетчере учётных данных Windows.¦Key saved in Windows Credential Manager.¦Ключ збережено в диспетчері облікових даних Windows.¦Schlüssel in der Windows-Anmeldeinformationsverwaltung gespeichert.¦Clave guardada en el Administrador de credenciales de Windows.
+Используется ключ GEMINI_API_KEY.¦Using the GEMINI_API_KEY environment variable.¦Використовується ключ GEMINI_API_KEY.¦Der Schlüssel GEMINI_API_KEY wird verwendet.¦Se está usando la clave GEMINI_API_KEY.
+Начать чат Gemini Live¦Start Gemini Live chat¦Почати чат Gemini Live¦Gemini-Live-Chat starten¦Iniciar chat de Gemini Live
+Открыть чат Gemini Live¦Open Gemini Live chat¦Відкрити чат Gemini Live¦Gemini-Live-Chat öffnen¦Abrir chat de Gemini Live
+Остановить голос¦Stop voice session¦Зупинити голосовий сеанс¦Sprachsitzung beenden¦Detener sesión de voz
+Микрофон передаётся Google во время сеанса Gemini Live.¦Microphone audio is sent to Google during the Gemini Live session.¦Звук мікрофона передається Google під час сеансу Gemini Live.¦Während der Gemini-Live-Sitzung wird Mikrofonton an Google übertragen.¦El audio del micrófono se envía a Google durante la sesión de Gemini Live.
+Добавьте API-ключ Gemini, чтобы начать чат.¦Add a Gemini API key to start the chat.¦Додайте ключ API Gemini, щоб почати чат.¦Fügen Sie einen Gemini-API-Schlüssel hinzu, um den Chat zu starten.¦Añade una clave de API de Gemini para iniciar el chat.
+Подключаюсь к Gemini Live…¦Connecting to Gemini Live…¦Підключення до Gemini Live…¦Verbindung mit Gemini Live wird hergestellt…¦Conectando con Gemini Live…
+Загружаю погоду…¦Loading weather…¦Завантажую погоду…¦Wetter wird geladen…¦Cargando el tiempo…
+Город не найден¦City not found¦Місто не знайдено¦Stadt nicht gefunden¦Ciudad no encontrada
+Не удалось загрузить погоду. Повторите попытку.¦Could not load weather. Try again.¦Не вдалося завантажити погоду. Спробуйте ще раз.¦Wetter konnte nicht geladen werden. Versuchen Sie es erneut.¦No se pudo cargar el tiempo. Inténtalo de nuevo.
 Не удалось изменить настройки агента.¦Could not change the agent settings.¦Не вдалося змінити налаштування агента.¦Agenteneinstellungen konnten nicht geändert werden.¦No se pudo cambiar la configuración del agente.
 Не удалось прочитать настройки агента.¦Could not read the agent settings.¦Не вдалося прочитати налаштування агента.¦Agenteneinstellungen konnten nicht gelesen werden.¦No se pudo leer la configuración del agente.
 Островок покажет уведомление, когда агент завершит ответ.¦The island shows a notification when the agent finishes responding.¦Острівець покаже сповіщення, коли агент завершить відповідь.¦Die Insel meldet, wenn der Agent seine Antwort abgeschlossen hat.¦La isla avisa cuando el agente termina de responder.
